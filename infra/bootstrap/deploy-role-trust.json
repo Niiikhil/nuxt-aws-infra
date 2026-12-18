@@ -13,7 +13,10 @@
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
         },
         "StringLike": {
-          "token.actions.githubusercontent.com:sub": "repo:GITHUB_OWNER/*:environment:*"
+          "token.actions.githubusercontent.com:sub": [
+            "repo:GITHUB_OWNER/*:environment:*",
+            "repo:GITHUB_OWNER@GITHUB_OWNER_ID/*@*:environment:*"
+          ]
         }
       }
     }

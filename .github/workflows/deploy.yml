@@ -204,8 +204,11 @@ jobs:
 
       - name: Explain sign-in failure
         if: failure() && steps.aws.outcome == 'failure'
+        env:
+          OWNER_ID: ${{ github.repository_owner_id }}
+          REPO_ID: ${{ github.repository_id }}
         run: |
-          echo "::error title=Can't assume $AWS_OIDC_ROLE_ARN::GitHub could not sign in to AWS with this role. Ask the AWS account owner to check that (1) the role exists; (2) the account has the OIDC identity provider token.actions.githubusercontent.com with audience sts.amazonaws.com; (3) the role's trust policy allows sts:AssumeRoleWithWebIdentity for the subject repo:${GITHUB_REPOSITORY}:environment:${ENVIRONMENT} (deploy jobs run in a GitHub environment, so a subject like repo:${GITHUB_REPOSITORY}:ref:refs/heads/main will NOT match). See infra/bootstrap/deploy-role-trust.json."
+          echo "::error title=Can't assume the AWS role::GitHub could not sign in to AWS as $AWS_OIDC_ROLE_ARN. Ask the AWS account owner to check that (1) the role exists; (2) the account has the OIDC identity provider token.actions.githubusercontent.com with audience sts.amazonaws.com; (3) the role's trust policy allows sts:AssumeRoleWithWebIdentity for this job's subject, which is one of: repo:${GITHUB_REPOSITORY}:environment:${ENVIRONMENT} or, for repositories using GitHub's immutable subject format, repo:${GITHUB_REPOSITORY_OWNER}@${OWNER_ID}/${GITHUB_REPOSITORY#*/}@${REPO_ID}:environment:${ENVIRONMENT}. A subject with ref:refs/heads/... will NOT match, because deploy jobs run in a GitHub environment. See infra/bootstrap/deploy-role-trust.json."
           exit 1
 
       - name: Check AWS account

@@ -106,6 +106,7 @@ The AWS account owner (for example a client) creates the role and the state buck
 |---|---|---|
 | `ACCOUNT_ID` | AWS account ID | `111111111111` |
 | `GITHUB_OWNER` | GitHub user or organization whose repos may deploy | `my-org` |
+| `GITHUB_OWNER_ID` | Its numeric ID: `https://api.github.com/users/<owner>` → `id` | `90062689` |
 | `STATE_BUCKET` | Terraform state bucket (`TF_STATE_BUCKET`) | `nuxt-tfstate-111111111111` |
 | `NAME_PREFIX` | Every CloudFront function name must start with `<prefix>-` | `nuxt` |
 
@@ -117,7 +118,7 @@ Bucket names are free: each environment's `S3_BUCKET_NAME` can be any valid name
 
 **1. Trust policy, [bootstrap/deploy-role-trust.json](bootstrap/deploy-role-trust.json).** It decides who may sign in as the role.
 - The account needs the IAM OIDC identity provider `token.actions.githubusercontent.com`, with audience `sts.amazonaws.com`.
-- The subject `repo:GITHUB_OWNER/*:environment:*` lets every repository of that owner deploy, to any environment. To allow fewer, list exact repos instead, for example `repo:my-org/shop:environment:*`. The deploy job runs in a GitHub environment, so a subject like `repo:<owner>/<repo>:ref:refs/heads/main` will **not** match, and sign-in fails.
+- The two subjects let every repository of that owner deploy, to any environment. GitHub sends one of two formats: `repo:<owner>/<repo>:environment:<env>`, or, for repositories using the newer immutable format (now the default for new ones), `repo:<owner>@<owner id>/<repo>@<repo id>:environment:<env>`. The trust policy needs both. To allow fewer, list exact repos instead, for example `repo:my-org/shop:environment:*`. The deploy job runs in a GitHub environment, so a subject like `repo:<owner>/<repo>:ref:refs/heads/main` will **not** match, and sign-in fails.
 
 **2. Permissions policy, [bootstrap/deploy-role-policy.json](bootstrap/deploy-role-policy.json):**
 
