@@ -15,7 +15,6 @@
         "s3:ListBucket",
         "s3:GetBucket*",
         "s3:PutBucket*",
-        "s3:DeleteBucketPolicy",
         "s3:GetEncryptionConfiguration",
         "s3:PutEncryptionConfiguration",
         "s3:GetLifecycleConfiguration",
@@ -45,7 +44,6 @@
         "cloudfront:UntagResource",
         "cloudfront:CreateOriginAccessControl",
         "cloudfront:UpdateOriginAccessControl",
-        "cloudfront:DeleteOriginAccessControl",
         "cloudfront:CreateInvalidation"
       ],
       "Resource": "*"
@@ -56,8 +54,7 @@
       "Action": [
         "cloudfront:CreateFunction",
         "cloudfront:UpdateFunction",
-        "cloudfront:PublishFunction",
-        "cloudfront:DeleteFunction"
+        "cloudfront:PublishFunction"
       ],
       "Resource": "arn:aws:cloudfront::ACCOUNT_ID:function/NAME_PREFIX-*"
     },

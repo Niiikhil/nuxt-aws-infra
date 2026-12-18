@@ -125,13 +125,13 @@ Bucket names are free: each environment's `S3_BUCKET_NAME` can be any valid name
 | Needed for | Actions | Resource |
 |---|---|---|
 | Terraform state | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | state bucket, and its objects |
-| Site buckets (create + configure) | `s3:CreateBucket`, `s3:ListBucket`, `s3:GetBucket*`, `s3:PutBucket*`, `s3:DeleteBucketPolicy`, `s3:Get/PutEncryptionConfiguration`, `s3:Get/PutLifecycleConfiguration`, `s3:GetAccelerateConfiguration`, `s3:GetReplicationConfiguration` | any bucket (`*`) |
+| Site buckets (create + configure) | `s3:CreateBucket`, `s3:ListBucket`, `s3:GetBucket*`, `s3:PutBucket*`, `s3:Get/PutEncryptionConfiguration`, `s3:Get/PutLifecycleConfiguration`, `s3:GetAccelerateConfiguration`, `s3:GetReplicationConfiguration` | any bucket (`*`) |
 | Uploading the site | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | any bucket's files (`*/*`) |
-| CloudFront distribution, access control, cache clearing | `cloudfront:Get*`, `List*`, `Describe*`, `CreateDistribution`, `CreateDistributionWithTags`, `UpdateDistribution`, `TagResource`, `UntagResource`, `Create/Update/DeleteOriginAccessControl`, `CreateInvalidation` | `*` (these can't be limited by name) |
-| CloudFront Function | `cloudfront:Create/Update/Publish/DeleteFunction` | `function/NAME_PREFIX-*`. If a repo sets `RESOURCE_NAME`, it must start with `NAME_PREFIX-` too |
+| CloudFront distribution, access control, cache clearing | `cloudfront:Get*`, `List*`, `Describe*`, `CreateDistribution`, `CreateDistributionWithTags`, `UpdateDistribution`, `TagResource`, `UntagResource`, `Create/UpdateOriginAccessControl`, `CreateInvalidation` | `*` (these can't be limited by name) |
+| CloudFront Function | `cloudfront:Create/Update/PublishFunction` | `function/NAME_PREFIX-*`. If a repo sets `RESOURCE_NAME`, it must start with `NAME_PREFIX-` too |
 | Safety | **Deny** `s3:DeleteBucket`, `cloudfront:DeleteDistribution` | `*` |
 
-The role needs no IAM, ACM or Route 53 permissions: custom domains are attached by the account owner (see "Custom domains").
+The role can't delete infrastructure, only files (old site files, and Terraform's state lock). Replacing a CloudFront Function or origin access control (for example after changing `RESOURCE_NAME`) therefore fails until the account owner deletes the old one. The role needs no IAM, ACM or Route 53 permissions: custom domains are attached by the account owner (see "Custom domains").
 
 If the role is missing a permission, the failed deploy lists the exact actions AWS refused, so you can forward them to the account owner.
 
