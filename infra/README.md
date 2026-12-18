@@ -22,15 +22,15 @@ visitor ─► CloudFront ─► CloudFront Function ─► private S3 bucket
 
 ### Naming each environment
 
-Set the names as variables on each **GitHub environment** (Settings → Environments → `dev` / `staging` / `production` → Environment variables), before that environment's first deploy. `S3_BUCKET_NAME` and `CF_DESCRIPTION` are required; `RESOURCE_NAME` is optional.
+Set the names as variables on each **GitHub environment** (Settings → Environments → `nonprod` / `nonprod-qa` / `main` → Environment variables), before that environment's first deploy. `S3_BUCKET_NAME` and `CF_DESCRIPTION` are required; `RESOURCE_NAME` is optional.
 
 | Environment | `S3_BUCKET_NAME` | `CF_DESCRIPTION` | `RESOURCE_NAME` |
 |---|---|---|---|
-| `dev` | `mysite-dev-assets` | `My site - dev` | `mysite-dev` |
-| `staging` | `mysite-staging-assets` | `My site - staging` | `mysite-staging` |
-| `production` | `mysite-prod-assets` | `My site - production` | `mysite-prod` |
+| `nonprod` | `mysite-nonprod-assets` | `My site - nonprod` | `nuxt-mysite-nonprod` |
+| `nonprod-qa` | `mysite-nonprod-qa-assets` | `My site - nonprod-qa` | `nuxt-mysite-qa` |
+| `main` | `mysite-prod-assets` | `My site - production` | `nuxt-mysite-prod` |
 
-The environments appear in GitHub after their first deploy. You can also create them yourself first with **New environment**, using the exact names `dev`, `staging` and `production`.
+The environments appear in GitHub after their first deploy. You can also create them yourself first with **New environment**, using the exact names `nonprod`, `nonprod-qa` and `main`.
 
 Rules:
 - **Bucket names** are global across *all* AWS accounts: 3–63 characters, lowercase letters, digits, `.` and `-`. If someone else already owns a name, the deploy stops and asks for another one.
@@ -42,12 +42,12 @@ Rules:
 | Event | Result |
 |---|---|
 | Pull request | Builds the site and checks the Terraform. No AWS access |
-| Push to `develop` | Deploys **dev** |
-| Push to `staging` | Deploys **staging** |
-| Push to `main` | Deploys **production** |
+| Push to `nonprod` | Deploys **nonprod** |
+| Push to `nonprod-qa` | Deploys **nonprod-qa** |
+| Push to `main` | Deploys **main** (production) |
 | Actions → deploy → Run workflow | Deploys the environment you pick |
 
-GitHub creates each environment the first time it's deployed. To require approval before production deploys, add reviewers under Settings → Environments → production.
+GitHub creates each environment the first time it's deployed. To require approval before production deploys, add reviewers under Settings → Environments → main.
 
 To change which branch deploys where, edit the `case` in the `resolve` job of `deploy.yml`, and the `branches:` list at the top.
 

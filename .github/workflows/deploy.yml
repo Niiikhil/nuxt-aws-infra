@@ -8,9 +8,9 @@
 # Missing or malformed values stop the deploy before anything is built.
 #
 #   pull request       -> build + Terraform checks (no AWS access)
-#   push to develop    -> deploy "dev"
-#   push to staging    -> deploy "staging"
-#   push to main       -> deploy "production"
+#   push to nonprod    -> deploy "nonprod"
+#   push to nonprod-qa -> deploy "nonprod-qa"
+#   push to main       -> deploy "main" (production)
 #   manual run         -> deploy the chosen environment
 #
 # Change the branch -> environment mapping in the "resolve" job below.
@@ -20,13 +20,13 @@ name: deploy
 on:
   pull_request:
   push:
-    branches: [main, staging, develop]
+    branches: [main, nonprod, nonprod-qa]
   workflow_dispatch:
     inputs:
       environment:
         description: Environment to deploy
         type: choice
-        options: [dev, staging, production]
+        options: [nonprod, nonprod-qa, main]
 
 permissions:
   contents: read
@@ -78,9 +78,9 @@ jobs:
             env="$INPUT_ENV"
           else
             case "$GITHUB_REF_NAME" in
-              main)          env=production ;;
-              staging)       env=staging ;;
-              develop | dev) env=dev ;;
+              main)       env=main ;;
+              nonprod-qa) env=nonprod-qa ;;
+              nonprod)    env=nonprod ;;
               *) echo "::error::No environment mapped for branch $GITHUB_REF_NAME"; exit 1 ;;
             esac
           fi
@@ -104,7 +104,7 @@ jobs:
       contents: read
       id-token: write # lets the job sign in to AWS via OIDC
     # GitHub creates this environment automatically on first use. Add
-    # required reviewers to "production" in Settings > Environments to make
+    # required reviewers to "main" in Settings > Environments to make
     # production deploys wait for approval.
     environment:
       name: ${{ needs.resolve.outputs.environment }}

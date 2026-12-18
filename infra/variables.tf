@@ -13,7 +13,7 @@ variable "project" {
 }
 
 variable "environment" {
-  description = "dev, staging, production, ..."
+  description = "nonprod, nonprod-qa, main, ... (the GitHub environment name)"
   type        = string
 
   validation {

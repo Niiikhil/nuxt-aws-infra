@@ -22,7 +22,7 @@ Every deploy needs these five. If one is missing or malformed, the deploy stops 
 | `AWS_OIDC_ROLE_ARN` | repository (or org) | `arn:aws:iam::111111111111:role/github-oidc-static-web-deploy-role` |
 | `AWS_REGION` | repository (or org) | `us-east-1` |
 | `TF_STATE_BUCKET` | repository (or org) | `client-terraform-state` |
-| `S3_BUCKET_NAME` | each environment (`dev`, `staging`, `production`) | `mysite-prod-assets` |
+| `S3_BUCKET_NAME` | each environment (`nonprod`, `nonprod-qa`, `main`) | `mysite-prod-assets` |
 | `CF_DESCRIPTION` | each environment | `My site - production` |
 
 The account ID is read from the role ARN.
@@ -38,7 +38,7 @@ cp -R nuxt-aws-infra/infra nuxt-aws-infra/.github  my-nuxt-app/
 cd my-nuxt-app && git add infra .github && git commit -m "Add AWS deploy" && git push
 ```
 
-Push to `develop` → dev, `staging` → staging, `main` → production. The first deploy creates the infrastructure (about 5–10 minutes, mostly CloudFront rolling out). Later deploys just build and upload. The site URL appears in the run summary and on the repo's Environments page.
+Push to `nonprod` → nonprod, `nonprod-qa` → nonprod-qa, `main` → main (production). Each branch deploys to the GitHub environment of the same name. The first deploy creates the infrastructure (about 5–10 minutes, mostly CloudFront rolling out). Later deploys just build and upload. The site URL appears in the run summary and on the repo's Environments page.
 
 Optional per-project settings (SPA mode, redirects, build env) are GitHub variables, listed in [infra/README.md](infra/README.md).
 
@@ -65,4 +65,4 @@ infra/
 - No AWS keys are stored anywhere. Each job gets temporary credentials through GitHub OIDC.
 - Only jobs running in a GitHub *environment* (the deploy job) can assume the role. Pull requests can't.
 - The role can't touch IAM, and it can't delete buckets or distributions. Its S3 access is limited to the buckets named in its policy. CloudFront distributions can't be limited by name, so it can modify any distribution in the account.
-- Add reviewers to each repo's `production` environment to require approval for production deploys.
+- Add reviewers to each repo's `main` environment to require approval for production deploys.
