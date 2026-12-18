@@ -335,7 +335,7 @@ jobs:
               echo "::error title=Bucket already exists::S3_BUCKET_NAME '$new_bucket' already exists in this AWS account but isn't managed by this environment. Choose a new S3_BUCKET_NAME, or, if this bucket is meant for this environment, take it over: set TF_VAR_adopt={\"bucket_name\":\"$new_bucket\"} on the '$ENVIRONMENT' environment."
               status=1
             elif grep -q "403" <<<"$out"; then
-              echo "::error title=Bucket name not available::S3 bucket names are global across all AWS accounts, and '$new_bucket' can't be used: either another AWS account owns it (choose a different S3_BUCKET_NAME), or the role isn't allowed s3:ListBucket on it (ask the account owner to grant it; see infra/bootstrap/deploy-role-policy.json)."
+              echo "::error title=Bucket name not available::S3 bucket names are global across all AWS accounts, and '$new_bucket' is already owned by another AWS account. Choose a different S3_BUCKET_NAME for the '$ENVIRONMENT' environment."
               status=1
             elif ! grep -q "404" <<<"$out"; then
               echo "::error title=Bucket check failed::Couldn't check whether '$new_bucket' is free: $out"

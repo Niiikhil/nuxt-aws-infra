@@ -23,21 +23,13 @@
         "s3:GetAccelerateConfiguration",
         "s3:GetReplicationConfiguration"
       ],
-      "Resource": [
-        "arn:aws:s3:::SITE_BUCKET_DEV",
-        "arn:aws:s3:::SITE_BUCKET_STAGING",
-        "arn:aws:s3:::SITE_BUCKET_PROD"
-      ]
+      "Resource": "arn:aws:s3:::*"
     },
     {
       "Sid": "SiteFiles",
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": [
-        "arn:aws:s3:::SITE_BUCKET_DEV/*",
-        "arn:aws:s3:::SITE_BUCKET_STAGING/*",
-        "arn:aws:s3:::SITE_BUCKET_PROD/*"
-      ]
+      "Resource": "arn:aws:s3:::*/*"
     },
     {
       "Sid": "CloudFront",

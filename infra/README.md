@@ -100,21 +100,34 @@ You can put a distribution on a CloudFront flat-rate pricing plan (including the
 
 ## AWS access the deploy role needs
 
-The AWS account owner (for example a client) creates the role and the state bucket. Send them two files, with the placeholders filled in.
+The AWS account owner (for example a client) creates the role and the state bucket **once**. The role works with patterns, not project names, so new projects need nothing more from the owner. Send them two files, with the placeholders filled in:
+
+| Placeholder | Meaning | Example |
+|---|---|---|
+| `ACCOUNT_ID` | AWS account ID | `111111111111` |
+| `GITHUB_OWNER` | GitHub user or organization whose repos may deploy | `my-org` |
+| `STATE_BUCKET` | Terraform state bucket (`TF_STATE_BUCKET`) | `nuxt-tfstate-111111111111` |
+| `NAME_PREFIX` | Every CloudFront function name must start with `<prefix>-` | `nuxt` |
+
+With `NAME_PREFIX` = `nuxt`, the default CloudFront function names (`nuxt-<project>-<env>-viewer-request`) already match.
+
+Bucket names are free: each environment's `S3_BUCKET_NAME` can be any valid name. Before creating it, the deploy checks that the name is available, and stops with an error if the bucket already exists in this account or belongs to another one.
+
+> Because bucket names are free, the role may change **any** S3 bucket in the account (settings, policy, files), though it can never delete one. Use an AWS account that holds only these sites, not one with other data.
 
 **1. Trust policy, [bootstrap/deploy-role-trust.json](bootstrap/deploy-role-trust.json).** It decides who may sign in as the role.
 - The account needs the IAM OIDC identity provider `token.actions.githubusercontent.com`, with audience `sts.amazonaws.com`.
-- The subject must be `repo:<owner>/<repo>:environment:<env>`. The deploy job runs in a GitHub environment, so a subject like `repo:<owner>/<repo>:ref:refs/heads/main` will **not** match, and sign-in fails.
+- The subject `repo:GITHUB_OWNER/*:environment:*` lets every repository of that owner deploy, to any environment. To allow fewer, list exact repos instead, for example `repo:my-org/shop:environment:*`. The deploy job runs in a GitHub environment, so a subject like `repo:<owner>/<repo>:ref:refs/heads/main` will **not** match, and sign-in fails.
 
 **2. Permissions policy, [bootstrap/deploy-role-policy.json](bootstrap/deploy-role-policy.json):**
 
 | Needed for | Actions | Resource |
 |---|---|---|
 | Terraform state | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | state bucket, and its objects |
-| Site bucket (create + configure) | `s3:CreateBucket`, `s3:ListBucket`, `s3:GetBucket*`, `s3:PutBucket*`, `s3:DeleteBucketPolicy`, `s3:Get/PutEncryptionConfiguration`, `s3:Get/PutLifecycleConfiguration`, `s3:GetAccelerateConfiguration`, `s3:GetReplicationConfiguration` | each environment's `S3_BUCKET_NAME` |
-| Uploading the site | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `S3_BUCKET_NAME/*` |
+| Site buckets (create + configure) | `s3:CreateBucket`, `s3:ListBucket`, `s3:GetBucket*`, `s3:PutBucket*`, `s3:DeleteBucketPolicy`, `s3:Get/PutEncryptionConfiguration`, `s3:Get/PutLifecycleConfiguration`, `s3:GetAccelerateConfiguration`, `s3:GetReplicationConfiguration` | any bucket (`*`) |
+| Uploading the site | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | any bucket's files (`*/*`) |
 | CloudFront distribution, access control, cache clearing | `cloudfront:Get*`, `List*`, `Describe*`, `CreateDistribution`, `CreateDistributionWithTags`, `UpdateDistribution`, `TagResource`, `UntagResource`, `Create/Update/DeleteOriginAccessControl`, `CreateInvalidation` | `*` (these can't be limited by name) |
-| CloudFront Function | `cloudfront:Create/Update/Publish/DeleteFunction` | `function/<name prefix>-*`. The prefix is `RESOURCE_NAME`, else `nuxt` |
+| CloudFront Function | `cloudfront:Create/Update/Publish/DeleteFunction` | `function/NAME_PREFIX-*`. If a repo sets `RESOURCE_NAME`, it must start with `NAME_PREFIX-` too |
 | Safety | **Deny** `s3:DeleteBucket`, `cloudfront:DeleteDistribution` | `*` |
 
 The role needs no IAM, ACM or Route 53 permissions: custom domains are attached by the account owner (see "Custom domains").
