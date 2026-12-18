@@ -3,7 +3,8 @@
 #   visitor -> CloudFront (+ CloudFront Function: redirects, /about -> /about/index.html)
 #           -> Origin Access Control -> private S3 bucket
 #
-# Custom domains (certificate + DNS) are in domain.tf.
+# Custom domains are attached by the AWS account owner (certificate + DNS);
+# Terraform leaves the distribution's domains and certificate alone.
 # No servers, no Lambda, no IAM roles.
 
 locals {
@@ -113,8 +114,7 @@ resource "aws_cloudfront_function" "viewer_request" {
 
 resource "aws_cloudfront_distribution" "site" {
   enabled             = true
-  comment             = local.name
-  aliases             = var.domain_names
+  comment             = coalesce(var.cloudfront_description, local.name)
   tags                = { Name = local.name }
   default_root_object = "index.html"
   http_version        = "http2and3"
@@ -163,11 +163,10 @@ resource "aws_cloudfront_distribution" "site" {
     }
   }
 
+  # Created with the *.cloudfront.net certificate. A custom domain and its
+  # certificate are attached later by the AWS account owner (see lifecycle).
   viewer_certificate {
-    cloudfront_default_certificate = local.certificate_arn == null
-    acm_certificate_arn            = local.certificate_arn
-    ssl_support_method             = local.certificate_arn == null ? null : "sni-only"
-    minimum_protocol_version       = local.certificate_arn == null ? "TLSv1" : "TLSv1.2_2021"
+    cloudfront_default_certificate = true
   }
 
   lifecycle {
@@ -177,12 +176,9 @@ resource "aws_cloudfront_distribution" "site" {
     # console) attaches its own web ACL and sets the price class, and AWS
     # refuses to remove that web ACL. These two are therefore applied when
     # the distribution is created and left alone afterwards.
-    ignore_changes = [web_acl_id, price_class]
-
-    precondition {
-      condition     = length(var.domain_names) == 0 || local.certificate_arn != null
-      error_message = "DOMAIN_NAMES needs ROUTE53_ZONE_ID (certificate created for you) or ACM_CERTIFICATE_ARN (existing us-east-1 certificate)."
-    }
+    # Custom domains (aliases) and their certificate are added in the
+    # console by the AWS account owner; deploys must not remove them.
+    ignore_changes = [web_acl_id, price_class, aliases, viewer_certificate]
   }
 }
 

@@ -37,7 +37,7 @@ variable "repository" {
 }
 
 variable "resource_prefix" {
-  description = "Prefix for default resource names (when S3_BUCKET_NAME / RESOURCE_NAME aren't set) and the state bucket. Must match ResourcePrefix in the bootstrap stack."
+  description = "Prefix for the default CloudFront function and access control names (when RESOURCE_NAME isn't set). GitHub variable RESOURCE_PREFIX."
   type        = string
   default     = "nuxt"
 }
@@ -46,24 +46,6 @@ variable "resource_prefix" {
 # Optional site settings. Set them as GitHub variables (see README), or in
 # infra/env/<environment>.tfvars.
 # -----------------------------------------------------------------------------
-
-variable "domain_names" {
-  description = "Custom domains. GitHub variable DOMAIN_NAMES, comma-separated. Empty = *.cloudfront.net only."
-  type        = list(string)
-  default     = []
-}
-
-variable "route53_zone_id" {
-  description = "GitHub variable ROUTE53_ZONE_ID. With domain_names: creates + validates the certificate and the DNS records."
-  type        = string
-  default     = null
-}
-
-variable "acm_certificate_arn" {
-  description = "GitHub variable ACM_CERTIFICATE_ARN. An existing us-east-1 certificate, for DNS hosted outside Route 53."
-  type        = string
-  default     = null
-}
 
 variable "spa_mode" {
   description = "GitHub variable SPA_MODE=true for `ssr: false` apps: unknown paths serve /200.html with status 200."
@@ -133,6 +115,17 @@ variable "bucket_name" {
   validation {
     condition     = var.bucket_name == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.bucket_name))
     error_message = "S3_BUCKET_NAME must be 3-63 characters: lowercase letters, digits, dots and hyphens, starting and ending with a letter or digit."
+  }
+}
+
+variable "cloudfront_description" {
+  description = "The distribution's description (its comment in the console; GitHub variable CF_DESCRIPTION). Also how the deploy finds an existing distribution with the same description. Default: the resource name."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.cloudfront_description == null || (length(coalesce(var.cloudfront_description, "-")) <= 128 && trimspace(coalesce(var.cloudfront_description, "-")) != "")
+    error_message = "CF_DESCRIPTION must be 1-128 characters and not only spaces."
   }
 }
 

@@ -23,22 +23,6 @@ mock_provider "aws" {
   }
 }
 
-mock_provider "aws" {
-  alias = "us_east_1"
-
-  mock_resource "aws_acm_certificate" {
-    defaults = {
-      arn = "arn:aws:acm:us-east-1:111111111111:certificate/mock"
-      domain_validation_options = [
-        { domain_name = "example.com", resource_record_name = "_a.example.com.", resource_record_type = "CNAME", resource_record_value = "_a.acm-validations.aws." },
-        { domain_name = "www.example.com", resource_record_name = "_b.www.example.com.", resource_record_type = "CNAME", resource_record_value = "_b.acm-validations.aws." },
-      ]
-    }
-  }
-  mock_resource "aws_acm_certificate_validation" {
-    defaults = { certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/mock" }
-  }
-}
 
 variables {
   project        = "shop"
@@ -65,15 +49,11 @@ run "prerendered_site_defaults" {
   }
   assert {
     condition     = aws_cloudfront_distribution.site.viewer_certificate[0].cloudfront_default_certificate
-    error_message = "No domains: should use the default CloudFront certificate."
+    error_message = "Should use the default CloudFront certificate (custom domains are attached by the account owner)."
   }
   assert {
     condition     = output.site_url == "https://dmock.cloudfront.net"
-    error_message = "site_url should be the CloudFront domain when no custom domain is set."
-  }
-  assert {
-    condition     = length(aws_acm_certificate.this) == 0 && length(aws_route53_record.alias) == 0
-    error_message = "No domains: no certificate or DNS records."
+    error_message = "site_url should be the CloudFront domain."
   }
 }
 
@@ -97,60 +77,6 @@ run "spa_mode_and_redirects" {
     condition     = alltrue([for e in aws_cloudfront_distribution.site.custom_error_response : e.response_code == 200 && e.response_page_path == "/200.html"])
     error_message = "SPA mode should fall back to /200.html with status 200."
   }
-}
-
-run "route53_domain_creates_certificate_and_records" {
-  command = apply
-
-  variables {
-    domain_names    = ["example.com", "www.example.com"]
-    route53_zone_id = "ZMOCK"
-  }
-
-  assert {
-    condition     = length(aws_acm_certificate.this) == 1 && length(aws_route53_record.validation) == 2
-    error_message = "Should request one certificate and validate both names."
-  }
-  assert {
-    condition     = toset(keys(aws_route53_record.alias)) == toset(["example.com/A", "example.com/AAAA", "www.example.com/A", "www.example.com/AAAA"])
-    error_message = "Should create A and AAAA alias records per domain."
-  }
-  assert {
-    condition     = aws_cloudfront_distribution.site.viewer_certificate[0].acm_certificate_arn == "arn:aws:acm:us-east-1:111111111111:certificate/mock"
-    error_message = "Distribution should use the validated certificate."
-  }
-  assert {
-    condition     = output.site_url == "https://example.com"
-    error_message = "site_url should use the first custom domain."
-  }
-}
-
-run "existing_certificate_external_dns" {
-  command = apply
-
-  variables {
-    domain_names        = ["shop.example.org"]
-    acm_certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/existing"
-  }
-
-  assert {
-    condition     = length(aws_acm_certificate.this) == 0 && length(aws_route53_record.alias) == 0
-    error_message = "With a supplied certificate and no zone, nothing DNS-related is created."
-  }
-  assert {
-    condition     = aws_cloudfront_distribution.site.viewer_certificate[0].acm_certificate_arn == "arn:aws:acm:us-east-1:111111111111:certificate/existing"
-    error_message = "Should use the supplied certificate."
-  }
-}
-
-run "domain_without_certificate_or_zone_is_rejected" {
-  command = plan
-
-  variables {
-    domain_names = ["shop.example.org"]
-  }
-
-  expect_failures = [aws_cloudfront_distribution.site]
 }
 
 run "invalid_project_is_rejected" {
@@ -187,6 +113,34 @@ run "custom_names_per_environment" {
     condition     = aws_cloudfront_distribution.site.comment == "mysite-prod" && aws_cloudfront_distribution.site.tags["Name"] == "mysite-prod"
     error_message = "RESOURCE_NAME should label the distribution."
   }
+}
+
+run "cloudfront_description_sets_comment" {
+  command = apply
+
+  variables {
+    resource_name          = "mysite-prod"
+    cloudfront_description = "Client site - production"
+  }
+
+  assert {
+    condition     = aws_cloudfront_distribution.site.comment == "Client site - production"
+    error_message = "CF_DESCRIPTION should set the distribution's comment."
+  }
+  assert {
+    condition     = aws_cloudfront_function.viewer_request.name == "mysite-prod-viewer-request"
+    error_message = "CF_DESCRIPTION must not change the function name."
+  }
+}
+
+run "too_long_cloudfront_description_is_rejected" {
+  command = plan
+
+  variables {
+    cloudfront_description = join("", [for i in range(129) : "x"])
+  }
+
+  expect_failures = [var.cloudfront_description]
 }
 
 run "invalid_bucket_name_is_rejected" {

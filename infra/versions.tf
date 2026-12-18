@@ -9,7 +9,7 @@ terraform {
   }
 
   # Partial configuration. The pipeline supplies:
-  #   bucket = <prefix>-tfstate-<account id>-<region>   (made by bootstrap)
+  #   bucket = TF_STATE_BUCKET   (created by the AWS account owner)
   #   key    = <project>/<environment>/terraform.tfstate
   #   region = <AWS_REGION>
   backend "s3" {

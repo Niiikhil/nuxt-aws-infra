@@ -1,6 +1,11 @@
 # Builds this Nuxt site, creates/updates its AWS infrastructure (infra/), and
-# deploys it. Needs only two GitHub variables (org or repo level):
-#   AWS_ACCOUNT_ID, AWS_REGION        (printed by infra/bootstrap/bootstrap.sh)
+# deploys it. Required GitHub variables (repo level, or on each environment):
+#   AWS_OIDC_ROLE_ARN   IAM role GitHub signs in to (from the AWS account owner)
+#   AWS_REGION          e.g. us-east-1
+#   TF_STATE_BUCKET     S3 bucket for Terraform state (from the AWS account owner)
+#   S3_BUCKET_NAME      this environment's bucket (set per environment)
+#   CF_DESCRIPTION      this environment's CloudFront description (per environment)
+# Missing or malformed values stop the deploy before anything is built.
 #
 #   pull request       -> build + Terraform checks (no AWS access)
 #   push to develop    -> deploy "dev"
@@ -9,8 +14,7 @@
 #   manual run         -> deploy the chosen environment
 #
 # Change the branch -> environment mapping in the "resolve" job below.
-# Everything else is optional; see infra/README.md. Per-environment names:
-# set S3_BUCKET_NAME / RESOURCE_NAME on the dev, staging, production environments.
+# Everything else is optional; see infra/README.md.
 name: deploy
 
 on:
@@ -114,17 +118,75 @@ jobs:
       PREFIX: ${{ vars.RESOURCE_PREFIX || 'nuxt' }}
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
+      # Required settings (checked in the first step). CF_DISCRIPTION is
+      # accepted as a misspelling of CF_DESCRIPTION.
+      AWS_OIDC_ROLE_ARN: ${{ vars.AWS_OIDC_ROLE_ARN }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      S3_BUCKET_NAME: ${{ vars.S3_BUCKET_NAME }}
+      CF_DESCRIPTION: ${{ vars.CF_DESCRIPTION || vars.CF_DISCRIPTION }}
+      # Step logs, read by .github/scripts/explain-aws-error.sh on failure.
+      LOG_DIR: ${{ github.workspace }}/.deploy-logs
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check GitHub variables
+      # Fails fast, listing every problem at once, before the build or any AWS call.
+      - name: Check required GitHub variables
+        id: vars
         env:
           AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
-          missing=
-          for v in AWS_ACCOUNT_ID AWS_REGION; do [ -n "${!v}" ] || missing="$missing $v"; done
-          [ -z "$missing" ] || { echo "::error::Set GitHub variable(s):$missing (org, repo or '$ENVIRONMENT' environment level). Values come from infra/bootstrap/bootstrap.sh."; exit 1; }
+          errors=0
+          fail() { echo "::error title=$1::$2"; errors=1; }
+          where="Set it under Settings > Environments > $ENVIRONMENT > Environment variables (or as a repository variable)."
+
+          for v in AWS_OIDC_ROLE_ARN AWS_REGION TF_STATE_BUCKET S3_BUCKET_NAME CF_DESCRIPTION; do
+            [ -n "$(tr -d '[:space:]' <<<"${!v}")" ] || fail "Missing $v" "GitHub variable $v is not set for the '$ENVIRONMENT' environment. $where"
+          done
+
+          if [ -n "$AWS_OIDC_ROLE_ARN" ]; then
+            if [[ "$AWS_OIDC_ROLE_ARN" =~ ^arn:aws(-[a-z]+)*:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]; then
+              account="${BASH_REMATCH[2]}"
+              if [ -n "$AWS_ACCOUNT_ID" ] && [ "$AWS_ACCOUNT_ID" != "$account" ]; then
+                fail "Account mismatch" "AWS_ACCOUNT_ID ($AWS_ACCOUNT_ID) doesn't match the account in AWS_OIDC_ROLE_ARN ($account). Remove AWS_ACCOUNT_ID or correct one of them."
+              fi
+            else
+              fail "Invalid AWS_OIDC_ROLE_ARN" "'$AWS_OIDC_ROLE_ARN' is not an IAM role ARN. Expected arn:aws:iam::<12-digit account>:role/<role name>."
+            fi
+          fi
+
+          if [ -n "$AWS_REGION" ] && ! [[ "$AWS_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]; then
+            fail "Invalid AWS_REGION" "'$AWS_REGION' is not an AWS region code, e.g. us-east-1."
+          fi
+
+          for v in TF_STATE_BUCKET S3_BUCKET_NAME; do
+            b="${!v}"
+            [ -n "$b" ] || continue
+            if ! [[ "$b" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || [[ "$b" == *..* ]] \
+               || [[ "$b" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$b" == xn--* ]]; then
+              fail "Invalid $v" "'$b' is not a valid bucket name: 3-63 characters, lowercase letters, digits, '-' and '.', starting and ending with a letter or digit, no '..', not an IP address."
+            fi
+          done
+          if [ -n "$TF_STATE_BUCKET" ] && [ "$TF_STATE_BUCKET" = "$S3_BUCKET_NAME" ]; then
+            fail "Same bucket twice" "TF_STATE_BUCKET and S3_BUCKET_NAME are both '$S3_BUCKET_NAME'. Terraform state must be in a separate bucket: everything in the site bucket is public through CloudFront."
+          fi
+
+          if [ -n "$CF_DESCRIPTION" ] && [ "${#CF_DESCRIPTION}" -gt 128 ]; then
+            fail "Invalid CF_DESCRIPTION" "CF_DESCRIPTION is ${#CF_DESCRIPTION} characters; CloudFront allows at most 128."
+          fi
+
+          [ $errors -eq 0 ] || exit 1
+          echo "account_id=$account" >> "$GITHUB_OUTPUT"
+          mkdir -p "$LOG_DIR"
+          {
+            echo "| Setting | Value |"
+            echo "|---|---|"
+            echo "| Role | \`$AWS_OIDC_ROLE_ARN\` |"
+            echo "| Region | \`$AWS_REGION\` |"
+            echo "| Terraform state bucket | \`$TF_STATE_BUCKET\` |"
+            echo "| S3 bucket | \`$S3_BUCKET_NAME\` |"
+            echo "| CloudFront description | $CF_DESCRIPTION |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Build first: a broken build stops before any infrastructure changes.
       - uses: ./.github/actions/nuxt-build
@@ -132,11 +194,27 @@ jobs:
           vars-json: ${{ toJSON(vars) }}
           secrets-json: ${{ toJSON(secrets) }}
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - name: Sign in to AWS (OIDC)
+        id: aws
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN || format('arn:aws:iam::{0}:role/{1}-github-deploy', vars.AWS_ACCOUNT_ID, vars.RESOURCE_PREFIX || 'nuxt') }}
+          role-to-assume: ${{ env.AWS_OIDC_ROLE_ARN }}
           role-session-name: ${{ needs.resolve.outputs.project }}-${{ needs.resolve.outputs.environment }}-${{ github.run_id }}
-          aws-region: ${{ vars.AWS_REGION }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Explain sign-in failure
+        if: failure() && steps.aws.outcome == 'failure'
+        run: |
+          echo "::error title=Can't assume $AWS_OIDC_ROLE_ARN::GitHub could not sign in to AWS with this role. Ask the AWS account owner to check that (1) the role exists; (2) the account has the OIDC identity provider token.actions.githubusercontent.com with audience sts.amazonaws.com; (3) the role's trust policy allows sts:AssumeRoleWithWebIdentity for the subject repo:${GITHUB_REPOSITORY}:environment:${ENVIRONMENT} (deploy jobs run in a GitHub environment, so a subject like repo:${GITHUB_REPOSITORY}:ref:refs/heads/main will NOT match). See infra/bootstrap/deploy-role-trust.json."
+          exit 1
+
+      - name: Check AWS account
+        env:
+          EXPECTED: ${{ steps.vars.outputs.account_id }}
+        run: |
+          actual=$(aws sts get-caller-identity --query Account --output text)
+          [ "$actual" = "$EXPECTED" ] || { echo "::error::Signed in to account $actual, but AWS_OIDC_ROLE_ARN names account $EXPECTED."; exit 1; }
+          echo "Signed in to account $actual as $AWS_OIDC_ROLE_ARN"
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -145,13 +223,8 @@ jobs:
 
       - name: Terraform inputs from GitHub variables
         env:
-          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          S3_BUCKET_NAME: ${{ vars.S3_BUCKET_NAME }}
+          AWS_ACCOUNT_ID: ${{ steps.vars.outputs.account_id }}
           RESOURCE_NAME: ${{ vars.RESOURCE_NAME }}
-          DOMAIN_NAMES: ${{ vars.DOMAIN_NAMES }}
-          ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
-          ACM_CERTIFICATE_ARN: ${{ vars.ACM_CERTIFICATE_ARN }}
           SPA_MODE: ${{ vars.SPA_MODE }}
           REDIRECTS: ${{ vars.REDIRECTS }}
           PRICE_CLASS: ${{ vars.PRICE_CLASS }}
@@ -166,14 +239,10 @@ jobs:
           put TF_VAR_aws_region "$AWS_REGION"
           put TF_VAR_repository "$GITHUB_REPOSITORY"
           put TF_VAR_resource_prefix "$PREFIX"
+          put TF_VAR_bucket_name "$S3_BUCKET_NAME"
+          put TF_VAR_cloudfront_description "$CF_DESCRIPTION"
 
-          if [ -n "$S3_BUCKET_NAME" ];      then put TF_VAR_bucket_name "$S3_BUCKET_NAME"; fi
-          if [ -n "$RESOURCE_NAME" ];       then put TF_VAR_resource_name "$RESOURCE_NAME"; fi
-          if [ -n "$DOMAIN_NAMES" ]; then
-            put TF_VAR_domain_names "$(jq -cn --arg s "$DOMAIN_NAMES" '$s | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')"
-          fi
-          if [ -n "$ROUTE53_ZONE_ID" ];     then put TF_VAR_route53_zone_id "$ROUTE53_ZONE_ID"; fi
-          if [ -n "$ACM_CERTIFICATE_ARN" ]; then put TF_VAR_acm_certificate_arn "$ACM_CERTIFICATE_ARN"; fi
+          if [ -n "$RESOURCE_NAME" ];      then put TF_VAR_resource_name "$RESOURCE_NAME"; fi
           if [ -n "$SPA_MODE" ];            then put TF_VAR_spa_mode "$SPA_MODE"; fi
           if [ -n "$PRICE_CLASS" ];         then put TF_VAR_price_class "$PRICE_CLASS"; fi
           if [ -n "$WEB_ACL_ID" ];          then put TF_VAR_web_acl_id "$WEB_ACL_ID"; fi
@@ -189,11 +258,17 @@ jobs:
         working-directory: infra
         env:
           STATE_REGION: ${{ vars.TF_STATE_REGION || vars.AWS_REGION }}
-          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
         run: |
-          bucket="${PREFIX}-tfstate-${AWS_ACCOUNT_ID}-${STATE_REGION}"
-          if ! aws s3api head-bucket --bucket "$bucket" --region "$STATE_REGION" 2>/dev/null; then
-            echo "::error::State bucket $bucket not found. Run infra/bootstrap/bootstrap.sh once for this AWS account and region."
+          # Terraform's record of what it created. Must exist before the first deploy.
+          bucket="$TF_STATE_BUCKET"
+          if ! out=$(aws s3api head-bucket --bucket "$bucket" --region "$STATE_REGION" 2>&1); then
+            if grep -q "404" <<<"$out"; then
+              echo "::error title=State bucket missing::Terraform state bucket '$bucket' doesn't exist in $STATE_REGION. Check TF_STATE_BUCKET (and TF_STATE_REGION if the bucket is in another region), or ask the AWS account owner to create it: private, versioned, encrypted."
+            elif grep -q "403" <<<"$out"; then
+              echo "::error title=State bucket not accessible::The role can't access Terraform state bucket '$bucket'. It needs s3:ListBucket on the bucket and s3:GetObject, s3:PutObject, s3:DeleteObject on its objects (see infra/bootstrap/deploy-role-policy.json). Also check that TF_STATE_BUCKET is spelled correctly."
+            else
+              echo "::error title=State bucket check failed::$out"
+            fi
             exit 1
           fi
           terraform init \
@@ -209,8 +284,8 @@ jobs:
           if [ -f "env/${ENVIRONMENT}.tfvars" ]; then args+=("-var-file=env/${ENVIRONMENT}.tfvars"); fi
 
           set +e
-          terraform plan -no-color -lock-timeout=10m -detailed-exitcode -out=tfplan "${args[@]}"
-          code=$?
+          terraform plan -no-color -lock-timeout=10m -detailed-exitcode -out=tfplan "${args[@]}" 2>&1 | tee "$LOG_DIR/plan.log"
+          code=${PIPESTATUS[0]}
           set -e
           [ $code -eq 0 ] || [ $code -eq 2 ] || exit $code
           echo "changes=$([ $code -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
@@ -257,28 +332,47 @@ jobs:
           new_bucket=$(jq -r '.resource_changes[]? | select(.type == "aws_s3_bucket" and .change.actions == ["create"] and .change.importing == null) | .change.after.bucket' plan.json)
           if [ -n "$new_bucket" ]; then
             if out=$(aws s3api head-bucket --bucket "$new_bucket" 2>&1); then
-              echo "::error title=Already exists::Bucket $new_bucket already exists in this AWS account but isn't managed by this environment. Adopt it: set TF_VAR_adopt={\"bucket_name\":\"$new_bucket\"} on the '$ENVIRONMENT' environment."
+              echo "::error title=Bucket already exists::S3_BUCKET_NAME '$new_bucket' already exists in this AWS account but isn't managed by this environment. Choose a new S3_BUCKET_NAME, or, if this bucket is meant for this environment, take it over: set TF_VAR_adopt={\"bucket_name\":\"$new_bucket\"} on the '$ENVIRONMENT' environment."
               status=1
             elif grep -q "403" <<<"$out"; then
-              echo "::error title=Name taken::S3 bucket names are global, and '$new_bucket' belongs to another AWS account (or the deploy role isn't allowed to use it). Choose a different S3_BUCKET_NAME."
+              echo "::error title=Bucket name not available::S3 bucket names are global across all AWS accounts, and '$new_bucket' can't be used: either another AWS account owns it (choose a different S3_BUCKET_NAME), or the role isn't allowed s3:ListBucket on it (ask the account owner to grant it; see infra/bootstrap/deploy-role-policy.json)."
+              status=1
+            elif ! grep -q "404" <<<"$out"; then
+              echo "::error title=Bucket check failed::Couldn't check whether '$new_bucket' is free: $out"
               status=1
             fi
           fi
 
           new_dist=$(jq -r '.resource_changes[]? | select(.type == "aws_cloudfront_distribution" and .change.actions == ["create"] and .change.importing == null) | .change.after.comment' plan.json)
           if [ -n "$new_dist" ]; then
-            existing=$(aws cloudfront list-distributions --query "DistributionList.Items[?Comment=='$new_dist'].Id" --output text)
-            if [ -n "$existing" ] && [ "$existing" != "None" ]; then
-              echo "::error title=Already exists::CloudFront distribution '$new_dist' already exists ($existing) but isn't managed by this environment. Adopt it: set TF_VAR_adopt={\"distribution_id\":\"$existing\"} on the '$ENVIRONMENT' environment."
+            if ! list=$(aws cloudfront list-distributions --output json 2>&1); then
+              echo "::error title=CloudFront check failed::Couldn't list CloudFront distributions to check for duplicates (the role needs cloudfront:ListDistributions): $list"
               status=1
+            else
+              existing=$(jq -r --arg c "$new_dist" '[.DistributionList.Items[]? | select(.Comment == $c) | .Id] | join(", ")' <<<"$list")
+              if [ -n "$existing" ]; then
+                echo "::error title=CloudFront description in use::A CloudFront distribution with the description '$new_dist' already exists ($existing) but isn't managed by this environment. If it belongs to another environment or site, choose a different CF_DESCRIPTION. If it is this environment's site, take it over: set TF_VAR_adopt={\"distribution_id\":\"$existing\"} on the '$ENVIRONMENT' environment."
+                status=1
+              fi
             fi
           fi
           exit $status
 
       - name: Terraform apply
+        id: apply
         if: steps.plan.outputs.changes == 'true'
         working-directory: infra
-        run: terraform apply -no-color -lock-timeout=10m -auto-approve tfplan
+        run: |
+          set -o pipefail
+          terraform apply -no-color -lock-timeout=10m -auto-approve tfplan 2>&1 | tee "$LOG_DIR/apply.log"
+
+      # Turns AWS errors from plan/apply (missing permission, name taken,
+      # account not verified, ...) into a message saying what to fix.
+      - name: Explain AWS error
+        if: failure() && (steps.plan.outcome == 'failure' || steps.apply.outcome == 'failure')
+        env:
+          ROLE_ARN: ${{ env.AWS_OIDC_ROLE_ARN }}
+        run: bash .github/scripts/explain-aws-error.sh
 
       - name: Read outputs
         id: tf

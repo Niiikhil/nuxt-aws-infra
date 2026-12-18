@@ -9,14 +9,10 @@ output "distribution_id" {
 }
 
 output "distribution_domain_name" {
-  description = "Point DNS here (CNAME) when DNS is not in Route 53."
+  description = "For a custom domain: the AWS account owner points its DNS (CNAME) here."
   value       = aws_cloudfront_distribution.site.domain_name
 }
 
 output "site_url" {
-  value = "https://${length(var.domain_names) > 0 ? var.domain_names[0] : aws_cloudfront_distribution.site.domain_name}"
-}
-
-output "certificate_arn" {
-  value = local.certificate_arn
+  value = "https://${aws_cloudfront_distribution.site.domain_name}"
 }

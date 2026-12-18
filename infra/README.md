@@ -12,24 +12,23 @@ visitor ─► CloudFront ─► CloudFront Function ─► private S3 bucket
 
 | Resource | Default name | Set your own with |
 |---|---|---|
-| S3 bucket (private, encrypted, versioned, old files kept 30 days) | `nuxt-<project>-<env>-<account id>` | `S3_BUCKET_NAME` |
+| S3 bucket (private, encrypted, versioned, old files kept 30 days) | | `S3_BUCKET_NAME` (required) |
 | CloudFront Function (redirects, `index.html` rewrites) | `nuxt-<project>-<env>-viewer-request` | `RESOURCE_NAME` → `<name>-viewer-request` |
 | CloudFront Origin Access Control | `nuxt-<project>-<env>-oac` | `RESOURCE_NAME` → `<name>-oac` |
-| CloudFront distribution (comment and `Name` tag; AWS assigns its ID) | `nuxt-<project>-<env>` | `RESOURCE_NAME` |
+| CloudFront distribution (AWS assigns its ID) | `Name` tag `nuxt-<project>-<env>` | Description: `CF_DESCRIPTION` (required). `Name` tag: `RESOURCE_NAME` |
 | Bucket policy (only this distribution can read; HTTPS only) | | |
-| ACM certificate + Route 53 records, *only with a custom domain in Route 53* | | |
 
 `<project>` is the GitHub variable `PROJECT_NAME`, or else the repository name. Terraform state is stored at `<project>/<env>/terraform.tfstate` in the account's state bucket. That state is how re-running the pipeline updates resources instead of creating them again.
 
 ### Naming each environment
 
-Set the names as variables on each **GitHub environment** (Settings → Environments → `dev` / `staging` / `production` → Environment variables), before that environment's first deploy:
+Set the names as variables on each **GitHub environment** (Settings → Environments → `dev` / `staging` / `production` → Environment variables), before that environment's first deploy. `S3_BUCKET_NAME` and `CF_DESCRIPTION` are required; `RESOURCE_NAME` is optional.
 
-| Environment | `S3_BUCKET_NAME` | `RESOURCE_NAME` |
-|---|---|---|
-| `dev` | `mysite-dev-assets` | `mysite-dev` |
-| `staging` | `mysite-staging-assets` | `mysite-staging` |
-| `production` | `mysite-prod-assets` | `mysite-prod` |
+| Environment | `S3_BUCKET_NAME` | `CF_DESCRIPTION` | `RESOURCE_NAME` |
+|---|---|---|---|
+| `dev` | `mysite-dev-assets` | `My site - dev` | `mysite-dev` |
+| `staging` | `mysite-staging-assets` | `My site - staging` | `mysite-staging` |
+| `production` | `mysite-prod-assets` | `My site - production` | `mysite-prod` |
 
 The environments appear in GitHub after their first deploy. You can also create them yourself first with **New environment**, using the exact names `dev`, `staging` and `production`.
 
@@ -54,23 +53,27 @@ To change which branch deploys where, edit the `case` in the `resolve` job of `d
 
 ## GitHub variables
 
-**Required.** Set these once at the organization level and every repo uses them. They come from the bootstrap script.
+**Required.** The deploy checks these first. If one is missing or malformed, it stops before building and says which one and where to set it.
 
-| Variable | Example |
-|---|---|
-| `AWS_ACCOUNT_ID` | `111111111111` |
-| `AWS_REGION` | `us-east-1` |
+| Variable | Level | Example | Checked |
+|---|---|---|---|
+| `AWS_OIDC_ROLE_ARN` | org or repo | `arn:aws:iam::111111111111:role/github-oidc-static-web-deploy-role` | Is an IAM role ARN; the account ID is taken from it |
+| `AWS_REGION` | org or repo | `us-east-1` | Looks like a region code |
+| `TF_STATE_BUCKET` | org or repo | `client-terraform-state` | Valid bucket name, not the same as `S3_BUCKET_NAME`, then exists and is accessible |
+| `S3_BUCKET_NAME` | each environment | `mysite-prod-assets` | Valid bucket name, then (before creating) not taken |
+| `CF_DESCRIPTION` | each environment | `My site - production` | 1–128 characters, then (before creating) not used by another distribution |
+
+`CF_DISCRIPTION` is accepted as a misspelling of `CF_DESCRIPTION`. If `AWS_ACCOUNT_ID` is also set, it must match the role ARN.
+
+**Terraform state.** `TF_STATE_BUCKET` is a private, versioned bucket created by the AWS account owner. Every project and environment uses its own file in it, `<project>/<env>/terraform.tfstate`. If it is in another region, also set `TF_STATE_REGION`. Never use the site bucket for state: everything in it is public through CloudFront.
 
 **Optional, per repository or per environment.** Environment-level values override repository-level ones, and those override organization-level ones.
 
 | Variable | Example | Effect |
 |---|---|---|
 | `PROJECT_NAME` | `shop` | Default resource names and the state path (default: the repo name) |
-| `S3_BUCKET_NAME` | `mysite-prod-assets` | This environment's bucket name (see "Naming each environment") |
-| `RESOURCE_NAME` | `mysite-prod` | Base name for this environment's CloudFront resources |
-| `DOMAIN_NAMES` | `example.com,www.example.com` | Custom domains |
-| `ROUTE53_ZONE_ID` | `Z0123456789ABC` | With `DOMAIN_NAMES`: certificate and DNS records are created for you |
-| `ACM_CERTIFICATE_ARN` | `arn:aws:acm:us-east-1:…` | With `DOMAIN_NAMES`, when DNS is elsewhere. Then CNAME the domain to the `distribution_domain_name` output shown in the deploy log |
+| `RESOURCE_NAME` | `mysite-prod` | Base name for this environment's CloudFront function and access control |
+| `TF_STATE_REGION` | `eu-west-1` | Region of the state bucket (default: `AWS_REGION`) |
 | `SPA_MODE` | `true` | For `ssr: false` apps |
 | `REDIRECTS` | `{"/old":"/new"}` | 301 redirects. The query string is dropped |
 | `PRICE_CLASS` | `PriceClass_All` | Edge locations (default: North America and Europe). Applied at creation only |
@@ -80,7 +83,14 @@ To change which branch deploys where, edit the `case` in the `resolve` job of `d
 | `NUXT_*` (variables or secrets) | `NUXT_PUBLIC_API_BASE` | Passed to the build |
 | `TF_VAR_*` | `TF_VAR_noncurrent_version_expiration_days=90` | Any other Terraform input |
 
-Typical setup: on the `production` environment, set `DOMAIN_NAMES=example.com,www.example.com` and `ROUTE53_ZONE_ID=Z…`. Leave dev without a domain, and it gets a `*.cloudfront.net` URL.
+## Custom domains
+
+The pipeline doesn't create certificates or DNS records. Each site gets a `https://<id>.cloudfront.net` address. To use your own domain, raise a request with the AWS account owner, and give them this environment's distribution ID and CloudFront address (`distribution_id` and `distribution_domain_name` in the deploy log). They will:
+1. Issue an ACM certificate for the domain in **us-east-1**.
+2. Add the domain and certificate to the distribution (CloudFront console → the distribution → Settings → Edit).
+3. Point the domain's DNS (CNAME or alias) at the CloudFront address.
+
+Deploys leave the distribution's domains and certificate alone, so these settings stay. The deploy summary keeps showing the `cloudfront.net` address.
 
 Settings can also go in `infra/env/<env>.tfvars` if you prefer them in code review. A tfvars file wins over GitHub variables.
 
@@ -88,13 +98,36 @@ Settings can also go in `infra/env/<env>.tfvars` if you prefer them in code revi
 
 You can put a distribution on a CloudFront flat-rate pricing plan (including the Free plan) from the CloudFront console. The plan attaches its own WAF web ACL and sets the price class. The pipeline leaves both alone after creation, so deploys keep working on a distribution with a plan.
 
+## AWS access the deploy role needs
+
+The AWS account owner (for example a client) creates the role and the state bucket. Send them two files, with the placeholders filled in.
+
+**1. Trust policy, [bootstrap/deploy-role-trust.json](bootstrap/deploy-role-trust.json).** It decides who may sign in as the role.
+- The account needs the IAM OIDC identity provider `token.actions.githubusercontent.com`, with audience `sts.amazonaws.com`.
+- The subject must be `repo:<owner>/<repo>:environment:<env>`. The deploy job runs in a GitHub environment, so a subject like `repo:<owner>/<repo>:ref:refs/heads/main` will **not** match, and sign-in fails.
+
+**2. Permissions policy, [bootstrap/deploy-role-policy.json](bootstrap/deploy-role-policy.json):**
+
+| Needed for | Actions | Resource |
+|---|---|---|
+| Terraform state | `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | state bucket, and its objects |
+| Site bucket (create + configure) | `s3:CreateBucket`, `s3:ListBucket`, `s3:GetBucket*`, `s3:PutBucket*`, `s3:DeleteBucketPolicy`, `s3:Get/PutEncryptionConfiguration`, `s3:Get/PutLifecycleConfiguration`, `s3:GetAccelerateConfiguration`, `s3:GetReplicationConfiguration` | each environment's `S3_BUCKET_NAME` |
+| Uploading the site | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `S3_BUCKET_NAME/*` |
+| CloudFront distribution, access control, cache clearing | `cloudfront:Get*`, `List*`, `Describe*`, `CreateDistribution`, `CreateDistributionWithTags`, `UpdateDistribution`, `TagResource`, `UntagResource`, `Create/Update/DeleteOriginAccessControl`, `CreateInvalidation` | `*` (these can't be limited by name) |
+| CloudFront Function | `cloudfront:Create/Update/Publish/DeleteFunction` | `function/<name prefix>-*`. The prefix is `RESOURCE_NAME`, else `nuxt` |
+| Safety | **Deny** `s3:DeleteBucket`, `cloudfront:DeleteDistribution` | `*` |
+
+The role needs no IAM, ACM or Route 53 permissions: custom domains are attached by the account owner (see "Custom domains").
+
+If the role is missing a permission, the failed deploy lists the exact actions AWS refused, so you can forward them to the account owner.
+
 ## Safety checks
 
 Before applying, every deploy checks the plan:
 - **Deleting or replacing** infrastructure is blocked. If you really mean it, set `ALLOW_DESTROY=true` on that environment for one run, then remove it.
-- **Duplicates are blocked.** Before creating the bucket or the distribution, the deploy looks in AWS for one with the same name. If one exists but this environment doesn't manage it (for example it was made by hand, or the state was lost), the deploy stops and tells you the `TF_VAR_adopt` value that takes it over instead.
+- **Duplicates are blocked.** Before creating the bucket or the distribution, the deploy looks in AWS for a bucket with the same `S3_BUCKET_NAME`, and a distribution with the same `CF_DESCRIPTION`. A bucket name owned by another AWS account is reported as taken. If one exists but this environment doesn't manage it (for example it was made by hand, or the state was lost), the deploy stops and tells you the `TF_VAR_adopt` value that takes it over instead.
 
-The bucket and distribution also have Terraform `prevent_destroy`, and the deploy role is denied deleting them unless the bootstrap ran with `ALLOW_DESTROY=true`.
+The bucket and distribution also have Terraform `prevent_destroy`, and the deploy role's policy denies deleting them.
 
 ## Taking over a site that already exists
 
